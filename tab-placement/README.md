@@ -11,11 +11,14 @@ button, or a link from another app) is moved directly after the tab that was act
 If that tab is in a group, the new tab joins the group. If it is pinned, the new tab goes right
 after the pinned tabs.
 
+A link opened in the background from the current tab (middle-click, Cmd/Ctrl+click, or "Open link in new tab") also goes directly after it, in its group. The
+browser would put it after the last tab ever opened from that page, often at the end of the group. Links opened since you switched to the tab stay in click
+order: middle-clicking x, y, and z gives `current, x, y, z`.
+
 The extension leaves these tabs alone:
 
-- Tabs opened from a link in a page: the browser already places them next to their opener and in
-  its group.
-- Background tabs, such as those from "Open all" or session restore.
+- Foreground tabs opened from a link in a page: the browser already places them next to their opener and in its group.
+- Other background tabs, such as those from "Open all" or session restore.
 - Tabs created in the first 5 s after the browser starts, or in the first 2 s of a new window.
   These cover session restore and "Reopen closed window".
 - A tab reopened with "Reopen closed tab", recognised by its URL and original index.
@@ -46,7 +49,7 @@ Turn off other tab-position extensions; two of them moving the same tab will fig
 ## Test
 
 From the repository root, `bun run test` runs [the end-to-end tests](test/placement.test.js) in a throwaway Chromium profile. They cover placement next to the current tab,
-joining a group in its middle and at its end, pinned tabs, a start mid-session, background tabs, "Reopen closed tab", session restore, and group naming.
+joining a group in its middle and at its end, middle-clicked links, pinned tabs, a start mid-session, background tabs, "Reopen closed tab", session restore, and group naming.
 [Unit tests](test/tickets.test.js) cover ticket parsing with Linear and GitLab title formats.
 
 Tabs created through `chrome.tabs` report no opener, but a real Cmd/Ctrl+T tab has the current tab as its opener. On macOS,

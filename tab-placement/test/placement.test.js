@@ -29,7 +29,9 @@ beforeAll(() => {
       const url = new URL(req.url);
       const name = url.pathname.slice(1);
       const title = Bun.escapeHTML(url.searchParams.get("title") ?? name);
-      return new Response(`<title>${title}</title>${name}`, { headers: { "content-type": "text/html; charset=utf-8" } });
+      // Each page links to "<name>-x", "<name>-y", and "<name>-z" for middle-click tests.
+      const links = ["x", "y", "z"].map((suffix) => `<a id="${suffix}" href="/${name}-${suffix}">${suffix}</a>`).join(" ");
+      return new Response(`<title>${title}</title>${name} ${links}`, { headers: { "content-type": "text/html; charset=utf-8" } });
     },
   });
   baseUrl = `http://127.0.0.1:${server.port}`;
@@ -166,6 +168,34 @@ test("new tab is placed when the extension starts mid-session, before any tab sw
     await newForegroundTab(worker, "new");
 
     expect(await strip(worker)).toEqual(["a", "b", "new", "c"]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("middle-clicked links open right after the current tab, in click order, inside its group", async () => {
+  const { context, worker } = await launch(tempProfile());
+  try {
+    await skipGracePeriods(worker);
+    const tabs = await openTabs(worker, ["a", "b", "c", "d"]);
+    const group = await worker.evaluate((ids) => chrome.tabs.group({ tabIds: ids }), [tabs.b, tabs.c, tabs.d]);
+    await activate(worker, tabs.b);
+    const page = context.pages().find((p) => p.url().endsWith("/b"));
+    const middleClick = async (link) => {
+      await page.click(`#${link}`, { button: "middle" });
+      await sleep(SETTLE_MS);
+    };
+
+    await middleClick("x");
+    await middleClick("y");
+
+    // The browser would put the next link after b-y, the last tab b opened; after switching away
+    // and back, it goes right after b instead.
+    await activate(worker, tabs.c);
+    await activate(worker, tabs.b);
+    await middleClick("z");
+
+    expect(await strip(worker)).toEqual(["a", ...["b", "b-z", "b-x", "b-y", "c", "d"].map((name) => `${name}@${group}`)]);
   } finally {
     await context.close();
   }

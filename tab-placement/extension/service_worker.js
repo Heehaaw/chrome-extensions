@@ -1,6 +1,7 @@
 // Tab Placement: moves a new foreground tab next to the tab that was active before it, and into
-// that tab's group. Tabs the browser positions itself (session restore, "Reopen closed tab",
-// link-opened tabs, background tabs) are left alone, so restored windows keep their order.
+// that tab's group. A background tab opened from a link in the current tab goes right after it.
+// Tabs the browser positions itself (session restore, "Reopen closed tab", foreground link tabs,
+// other background tabs) are left alone, so restored windows keep their order.
 // It also names each new tab group after the Linear or GitLab ticket its tabs show.
 
 importScripts("tickets.js");
@@ -62,7 +63,9 @@ chrome.windows.onRemoved.addListener((windowId) => {
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   enqueue(() =>
     updateWindow(windowId, (record) =>
-      record.activeTabId === tabId ? record : { ...record, activeTabId: tabId, previousTabId: record.activeTabId },
+      record.activeTabId === tabId
+        ? record
+        : { ...record, activeTabId: tabId, previousTabId: record.activeTabId, linkTabIds: [] },
     ),
   );
 });
@@ -125,8 +128,7 @@ async function updateWindow(windowId, update) {
 }
 
 async function placeNewTab(tab, createdAt) {
-  // Background tabs come from links or bulk actions (restore, "Open all") that must keep their order.
-  if (!tab.active || tab.pinned) return;
+  if (tab.pinned) return;
   if (await isWithinStartupGrace(createdAt)) return;
 
   const { [windowKey(tab.windowId)]: record } = await chrome.storage.session.get(windowKey(tab.windowId));
@@ -136,6 +138,11 @@ async function placeNewTab(tab, createdAt) {
   // onActivated for the new tab may already have been recorded; the anchor is the tab before it.
   const anchorId = record.activeTabId === tab.id ? record.previousTabId : record.activeTabId;
   if (anchorId === undefined || anchorId === tab.id) return;
+
+  if (!tab.active) {
+    await placeLinkTab(tab, anchorId, record.linkTabIds ?? []);
+    return;
+  }
 
   // Cmd/Ctrl+T and the new tab button make the current tab the opener of a tab appended at the end.
   // A foreground link tab has the same opener but the browser puts it right after it, so the
@@ -156,15 +163,41 @@ async function placeNewTab(tab, createdAt) {
   await placeNextTo(newTab, anchor, window.tabs);
 }
 
-async function placeNextTo(newTab, anchor, tabs) {
+// A background tab from a middle-click, Cmd/Ctrl+click, or "Open link in new tab". The browser
+// puts it after the last tab ever opened from the same page, which may be far right, often the
+// end of the group. It goes right after the current tab instead, behind the link tabs opened
+// since that tab was activated, so a burst of middle-clicks keeps the links' order.
+// Other background tabs come from bulk actions (restore, "Open all") and keep their order.
+async function placeLinkTab(tab, anchorId, linkTabIds) {
+  if (tab.openerTabId !== anchorId) return;
+
+  await updateWindow(tab.windowId, (record) => ({ ...record, linkTabIds: [...(record.linkTabIds ?? []), tab.id] }));
+
+  const window = await chrome.windows.get(tab.windowId, { populate: true });
+  if (window.type !== "normal") return;
+
+  const newTab = window.tabs.find((t) => t.id === tab.id);
+  const anchor = window.tabs.find((t) => t.id === anchorId);
+  if (!newTab || !anchor) return;
+
+  await placeNextTo(newTab, anchor, window.tabs, linkTabIds);
+}
+
+// Moves the new tab right after the anchor and the run of followerIds tabs directly behind it.
+async function placeNextTo(newTab, anchor, tabs, followerIds = []) {
   // Group first: joining a group can move the tab, and a later move within the group's span
   // keeps its membership.
   if (anchor.groupId !== NO_GROUP && newTab.groupId !== anchor.groupId) {
     await chrome.tabs.group({ groupId: anchor.groupId, tabIds: newTab.id });
   }
 
+  // Positions among the other tabs equal final indexes once the new tab is moved.
+  const others = (await chrome.tabs.query({ windowId: newTab.windowId })).filter((t) => t.id !== newTab.id);
+
   // An unpinned tab cannot sit among pinned tabs; the closest spot is right after them.
-  const targetIndex = anchor.pinned ? tabs.filter((t) => t.pinned).length : (await chrome.tabs.get(anchor.id)).index + 1;
+  let targetIndex = anchor.pinned ? tabs.filter((t) => t.pinned).length : others.findIndex((t) => t.id === anchor.id) + 1;
+  while (targetIndex < others.length && followerIds.includes(others[targetIndex].id)) targetIndex++;
+
   const { index: currentIndex } = await chrome.tabs.get(newTab.id);
   if (currentIndex !== targetIndex) {
     await chrome.tabs.move(newTab.id, { index: targetIndex });

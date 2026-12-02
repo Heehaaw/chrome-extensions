@@ -22,7 +22,7 @@ Upload `tab-placement-<version>.zip` from the latest [GitHub release](https://gi
 > • New tabs open directly after the current tab.
 > • If the current tab is in a tab group, the new tab joins the group.
 > • From a pinned tab, the new tab opens right after the pinned tabs.
-> • Links opened from a page keep the browser's own placement.
+> • Links opened in the background (middle-click or Cmd/Ctrl+click) open right after the current tab, in the order you open them.
 > • Restored sessions, reopened windows, and Reopen closed tab keep their original order and positions.
 > • A new tab group is named after the Linear issue or GitLab merge request ticket its tabs show, such as EXE-311. Names you type are never changed.
 >
